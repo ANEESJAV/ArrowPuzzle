@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Arrow Puzzle</title><!-- APK variant of v2: real AdMob rewarded via Android.showRewardedAd bridge (demo fallback in browser) -->
+<style>
+:root{--bg:#f7f9fc;--fg:#0f1b3d;--ink:#14213d;--card:#e6ecf5;--acc:#2f7de1;--red:#e53950;--ok:#19a974;--grid:#cfd7e6;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0d1220;--fg:#e8edf8;--ink:#dfe6f7;--card:#1b2338;--grid:#2a3550;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0d1220;--fg:#e8edf8;--ink:#dfe6f7;--card:#1b2338;--grid:#2a3550;color-scheme:dark}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column;user-select:none;touch-action:manipulation}
+header{display:flex;align-items:center;justify-content:space-between;padding:10px 14px 4px}
+header b{font-size:20px}
+.nb{background:none;border:0;color:var(--acc);font-size:30px;width:44px;height:40px;cursor:pointer}
+.nb:disabled{opacity:.25}
+.row{display:flex;align-items:center;justify-content:space-between;padding:4px 14px 8px}
+.pill{background:var(--card);border-radius:10px;padding:7px 12px;font-weight:600;font-size:14px;min-width:84px;text-align:center}
+#hearts{font-size:24px;letter-spacing:3px}
+#wrap{flex:1;min-height:0;position:relative}
+canvas{position:absolute;inset:0;width:100%;height:100%}
+footer{display:flex;justify-content:center;gap:8px;flex-wrap:wrap;padding:8px 6px 14px}
+.fb{background:var(--card);border:0;border-radius:50%;width:48px;height:48px;font-size:21px;color:var(--acc);cursor:pointer;position:relative}
+.fb small{position:absolute;top:-4px;right:-4px;background:var(--acc);color:#fff;border-radius:10px;font-size:12px;padding:1px 6px}
+.fb:active{transform:scale(.93)}
+#ov,#adov{position:absolute;inset:0;background:rgba(10,15,30,.6);display:none;align-items:center;justify-content:center;z-index:5}
+#ov>div,#adov>div{background:var(--bg);border-radius:20px;padding:26px 30px;text-align:center;min-width:240px}
+#ov h2{margin:0 0 6px}#tt{position:absolute;top:6px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:12px;font-size:13px;opacity:0;transition:opacity .25s;z-index:4;pointer-events:none;white-space:nowrap}
+#ov button{margin-top:14px;background:var(--acc);color:#fff;border:0;border-radius:12px;padding:12px 28px;font-size:16px;font-weight:600;cursor:pointer}
+</style></head><body>
+<header><button class="nb" id="prev">‹</button><div style="text-align:center"><b id="title">Level 1</b><div id="coins" style="font-size:12px;opacity:.8"></div></div><button class="nb" id="next">›</button></header>
+<div class="row"><div class="pill">➚ <span id="left">0</span></div><div id="hearts"></div><div class="pill" id="diff">Easy</div></div>
+<div id="wrap"><canvas id="cv"></canvas>
+<div id="tt"></div><div id="ov"><div><h2 id="ot"></h2><p id="om" style="margin:0"></p><button id="ob">OK</button></div></div><div id="adov"><div><span style="background:var(--acc);color:#fff;border-radius:4px;font-size:11px;font-weight:700;padding:2px 7px;letter-spacing:1px">AD</span><div style="font-size:44px;margin-top:10px">🎮</div><h3 style="margin:6px 0">Mazeed Games Khelo!</h3><p style="margin:0 0 12px;font-size:13px;opacity:.8">Puzzle Meadow — naye levels, rozana inamaat!</p><div style="background:var(--card);border-radius:8px;height:8px;overflow:hidden"><div id="adbar" style="height:100%;width:0%;background:var(--acc)"></div></div><p id="adcount" style="font-size:13px;margin:10px 0 0">Reward in 5s</p><button id="adclaim" style="display:none;margin-top:14px;background:var(--ok);color:#fff;border:0;border-radius:12px;padding:12px 28px;font-size:16px;font-weight:600;cursor:pointer" onclick="claimAd()">🎁 Reward Le Lo</button><br><button id="adclose" style="display:none;margin-top:10px;background:var(--card);color:var(--fg);border:0;border-radius:12px;padding:10px 20px;font-size:14px;cursor:pointer" onclick="closeAd()">✕ Band Karo</button></div></div></div>
+<footer><button class="fb" id="hint">💡<small id="hc">3</small></button><button class="fb" id="era">🧽<small>50</small></button><button class="fb" id="gridb">▦</button><button class="fb" id="daily">📅</button><button class="fb" id="rst">↻</button><button class="fb" id="prof">👤</button></footer>
+<script>
+const $=id=>document.getElementById(id),cv=$('cv'),cx=cv.getContext('2d');
+let LV=1,maxLV=1;
+try{maxLV=+localStorage.getItem('ap_max')||1;LV=Math.min(+localStorage.getItem('ap_cur')||1,maxLV)}catch(e){}
+const save=()=>{try{localStorage.setItem('ap_max',maxLV);localStorage.setItem('ap_cur',LV)}catch(e){}};
+function rng(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const D=[[1,0],[-1,0],[0,1],[0,-1]],D8=D.concat([[1,1],[1,-1],[-1,1],[-1,-1]]);
+let eraser=false,mode='lvl',S={coins:30,stars:0,cleared:0,streak:0,last:'',snd:1,total:0,best:0,cont:0};
+try{Object.assign(S,JSON.parse(localStorage.getItem('ap_s')||'{}'))}catch(e){}
+const saveS=()=>{try{localStorage.setItem('ap_s',JSON.stringify(S))}catch(e){}},dayNum=()=>Math.floor(Date.now()/864e5),today=()=>new Date().toISOString().slice(0,10);
+let AC;function beep(f,d,t,v,dl){if(!S.snd)return;try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();const o=AC.createOscillator(),g=AC.createGain(),s=AC.currentTime+(dl||0);o.type=t||'sine';o.frequency.value=f;g.gain.setValueAtTime(v||.12,s);g.gain.exponentialRampToValueAtTime(.001,s+d);o.connect(g);g.connect(AC.destination);o.start(s);o.stop(s+d)}catch(e){}}
+function tt(s){const e=$('tt');e.textContent=s;e.style.opacity=1;clearTimeout(tt.t);tt.t=setTimeout(()=>e.style.opacity=0,1800)}
+function mask(t,x,y,c,r){const u=(x+.5)/c*2-1,v=(y+.5)/r*2-1;
+ switch(t){case 0:return true;case 1:return u*u+v*v<=1.05;case 2:return Math.abs(u)+Math.abs(v)<=1.1;
+ case 3:{const a=u*1.15,b=-v*1.1+.15;return Math.pow(a*a+b*b-1,3)-a*a*b*b*b<=0}
+ case 4:return Math.abs(u)<.4||Math.abs(v)<.4;
+ default:{const g=Math.atan2(v,u);return Math.hypot(u,v)<=.5+.5*Math.abs(Math.cos(2.5*g))}}}
+// Level generator: arrows placed in reverse removal order => always solvable
+function gen(n,sd){
+ const R=rng(sd||n*7919+13),DD=n>=12?D8:D,c=Math.min(5+Math.floor((n-1)*.75),22),r=Math.min(Math.round(c*(n<3?1:1.25)),28);
+ const t=n<=3?0:[1,2,3,4,5,0][(n-4)%6],mx=Math.min(3+Math.floor(n/2),18);
+ const ok=(x,y)=>x>=0&&y>=0&&x<c&&y<r&&mask(t,x,y,c,r),occ=Array(c*r).fill(-1),arr=[],cells=[];
+ for(let y=0;y<r;y++)for(let x=0;x<c;x++)if(ok(x,y))cells.push([x,y]);
+ const rayFree=(h,d,own)=>{let x=h[0]+d[0],y=h[1]+d[1];while(x>=0&&y>=0&&x<c&&y<r){if(occ[y*c+x]>=0||own.some(p=>p[0]==x&&p[1]==y))return false;x+=d[0];y+=d[1]}return true};
+ for(const lim of [mx,Math.min(mx,3),1]){
+  for(const s of cells.slice().sort(()=>R()-.5)){
+   if(occ[s[1]*c+s[0]]>=0)continue;
+   const len=lim==1?1:2+Math.floor(R()*(lim-1)),path=[s];
+   while(path.length<len){const l=path[path.length-1],o=DD.map(d=>[l[0]+d[0],l[1]+d[1]]).filter(p=>ok(p[0],p[1])&&occ[p[1]*c+p[0]]<0&&!path.some(q=>q[0]==p[0]&&q[1]==p[1]));if(!o.length)break;path.push(o[Math.floor(R()*o.length)])}
+   let done=false;
+   for(let l=path.length;l>=1&&!done;l--){
+    const sub=path.slice(0,l);
+    for(const v of [sub,sub.slice().reverse()]){
+     const h=v[l-1];let ds=l>1?[[h[0]-v[l-2][0],h[1]-v[l-2][1]]]:DD.slice().sort(()=>R()-.5);
+     for(const d of ds)if(rayFree(h,d,v)){v.forEach(p=>occ[p[1]*c+p[0]]=arr.length);arr.push({cells:v,dir:d,alive:true,s:-1,hint:0,shake:0});done=true;break}
+     if(done)break}}}}
+ return{c,r,t,arr,occ}}
+let G,lives,hints,left,showGrid=false,cs=10,ox=0,oy=0,W=0,H=0,dead=false,col={},score=0,combo=0;
+function setup(n){G=mode=='daily'?gen(15+dayNum()%15,dayNum()*104729+7):gen(n);lives=3;hints=3;score=0;combo=0;dead=false;eraser=false;$('era').style.outline='';left=G.arr.length;$('ov').style.display='none';
+ $('title').textContent=mode=='daily'?'📅 Daily Puzzle':'Level '+n;$('diff').textContent=mode=='daily'?'Expert':n<=5?'Easy':n<=15?'Medium':n<=30?'Hard':'Expert';
+ $('prev').disabled=n<=1;$('next').disabled=n>=maxLV;ui();layout();save();tt(mode=='daily'?'📅 Daily Puzzle — Expert':'Level '+n+' — '+$('diff').textContent)}
+function ui(){$('coins').textContent='🪙 '+S.coins+'   ⭐ '+S.stars+'   🏆 '+score+(combo>=2?'   🔥x'+combo:'');$('left').textContent=left;$('hearts').innerHTML='❤️'.repeat(lives)+'🤍'.repeat(3-lives);$('hc').textContent=hints}
+function layout(){const w=$('wrap'),d=devicePixelRatio||1;W=w.clientWidth;H=w.clientHeight;cv.width=W*d;cv.height=H*d;cx.setTransform(d,0,0,d,0,0);
+ if(!G)return;G.arr.forEach(a=>a.p=0);cs=Math.min((W-24)/G.c,(H-16)/G.r);ox=(W-cs*G.c)/2;oy=(H-cs*G.r)/2;
+ const s=getComputedStyle(document.documentElement);['ink','red','ok','grid','acc'].forEach(k=>col[k]=s.getPropertyValue('--'+k).trim())}
+addEventListener('resize',layout);matchMedia('(prefers-color-scheme:dark)').addEventListener('change',layout);
+const px=(x)=>ox+(x+.5)*cs,py=(y)=>oy+(y+.5)*cs;
+function edgeSteps(a){const h=a.cells[a.cells.length-1];let k=0,x=h[0],y=h[1];while(x>=0&&y>=0&&x<G.c&&y<G.r){x+=a.dir[0];y+=a.dir[1];k++}return k}
+function blocked(a){const h=a.cells[a.cells.length-1];let x=h[0]+a.dir[0],y=h[1]+a.dir[1];while(x>=0&&y>=0&&x<G.c&&y<G.r){if(G.occ[y*G.c+x]>=0)return true;x+=a.dir[0];y+=a.dir[1]}return false}
+function pts(a){const p=a.cells.map(q=>[px(q[0]),py(q[1])]),h=p[p.length-1],n=edgeSteps(a)+a.cells.length*2;
+ for(let k=1;k<=n;k++)p.push([h[0]+a.dir[0]*k*cs,h[1]+a.dir[1]*k*cs]);return p}
+function window_(p,s,e){const out=[];let acc=0;
+ for(let i=0;i<p.length-1;i++){const l=Math.hypot(p[i+1][0]-p[i][0],p[i+1][1]-p[i][1]),a0=acc,a1=acc+l;
+  if(a1>s&&a0<e){const f0=Math.max(0,(s-a0)/l),f1=Math.min(1,(e-a0)/l);
+   if(!out.length)out.push([p[i][0]+(p[i+1][0]-p[i][0])*f0,p[i][1]+(p[i+1][1]-p[i][1])*f0]);
+   out.push([p[i][0]+(p[i+1][0]-p[i][0])*f1,p[i][1]+(p[i+1][1]-p[i][1])*f1])}acc=a1}
+ if(!out.length&&p.length){out.push(p[0])}return out}
+function drawArrow(a,now){
+ let s=0,P;
+ if(!a.p){a.p=pts(a);a.bl=0;for(let i=0;i<a.cells.length-1;i++)a.bl+=Math.hypot(a.p[i+1][0]-a.p[i][0],a.p[i+1][1]-a.p[i][1])}P=a.p;const bl=a.bl;
+ if(a.s>=0)s=a.s;
+ const w=window_(P,s,s+bl);if(w.length<1)return;
+ let c=col.ink,lw=Math.max(2,cs*.13);
+ if(a.shake>now){c=col.red;lw*=1.4;const o=Math.sin(now/25)*cs*.08;cx.save();cx.translate(o*a.dir[1],o*a.dir[0])}else cx.save();
+ if(a.hint>now){c=col.ok;lw*=1.6}
+ cx.strokeStyle=c;cx.fillStyle=c;cx.lineWidth=lw;cx.lineCap='round';cx.lineJoin='round';
+ cx.beginPath();w.forEach((q,i)=>i?cx.lineTo(q[0],q[1]):cx.moveTo(q[0],q[1]));cx.stroke();
+ const nn=Math.hypot(a.dir[0],a.dir[1]),h=w[w.length-1],d=a.dir,ax=d[0]/nn,ay=d[1]/nn,L=cs*.34,B=cs*.2;
+ cx.beginPath();cx.moveTo(h[0]+ax*L,h[1]+ay*L);cx.lineTo(h[0]-ay*B,h[1]+ax*B);cx.lineTo(h[0]+ay*B,h[1]-ax*B);cx.closePath();cx.fill();cx.restore()}
+let last=0;
+function frame(now){const dt=Math.min(now-last,50);last=now;cx.clearRect(0,0,W,H);
+ if(G){if(showGrid){cx.fillStyle=col.grid;for(let y=0;y<G.r;y++)for(let x=0;x<G.c;x++)if(mask(G.t,x,y,G.c,G.r)){cx.beginPath();cx.arc(px(x),py(y),Math.max(1.5,cs*.07),0,7);cx.fill()}}
+  for(const a of G.arr){if(!a.alive)continue;
+   if(a.s>=0){a.s+=dt*(cs*.012+a.s*.006);if(a.s>=(edgeSteps(a)+a.cells.length)*cs-(a.cells.length-1)*cs+(a.cells.length-1)*cs-1+cs*.0){}
+    if(a.s>=edgeSteps(a)*Math.hypot(a.dir[0],a.dir[1])*cs+(a.bl||0)+cs*.3){a.alive=false;left--;ui();if(left==0&&!dead)win();continue}}
+   drawArrow(a,now)}}
+ requestAnimationFrame(frame)}
+function dist(p,q,x,y){const dx=q[0]-p[0],dy=q[1]-p[1],l=dx*dx+dy*dy;let t=l?((x-p[0])*dx+(y-p[1])*dy)/l:0;t=Math.max(0,Math.min(1,t));return Math.hypot(x-(p[0]+dx*t),y-(p[1]+dy*t))}
+cv.addEventListener('pointerdown',e=>{if(dead||!G)return;const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
+ let best=null,bd=cs*.55;
+ for(const a of G.arr){if(!a.alive||a.s>=0)continue;const p=a.cells.map(q=>[px(q[0]),py(q[1])]);
+  if(p.length==1){const d=Math.hypot(x-p[0][0],y-p[0][1]);if(d<bd){bd=d;best=a}}
+  for(let i=0;i<p.length-1;i++){const d=dist(p[i],p[i+1],x,y);if(d<bd){bd=d;best=a}}}
+ if(!best)return;
+ if(eraser){eraser=false;$('era').style.outline='';S.coins-=50;saveS();ui();best.cells.forEach(q=>G.occ[q[1]*G.c+q[0]]=-1);best.s=0;beep(700,.2,'triangle');return}
+ if(blocked(best)){beep(110,.3,'sawtooth',.15);navigator.vibrate&&navigator.vibrate(40);best.shake=performance.now()+450;lives--;combo=0;ui();if(lives<=0){dead=true;setTimeout(()=>over('Hearts Khatam! 💔','Ad dekho aur <b>wahi se</b> continue karo — <b>3 hearts</b> milenge!<br><button style="background:var(--card);color:var(--fg);border:0;border-radius:10px;padding:8px 16px;margin-top:10px;font-size:14px;cursor:pointer" onclick="setup(LV)">↻ Retry Level</button>','📺 Ad Dekho — Continue',()=>showAd('continue')),600)}}
+ else{best.cells.forEach(q=>G.occ[q[1]*G.c+q[0]]=-1);best.s=0;combo++;const pts=10+Math.min(combo-1,4)*5;score+=pts;S.coins+=2;saveS();ui();beep(500+Math.min(combo-1,8)*40,.12,'sine',.1)}});
+function over(t,m,b,f){$('ot').textContent=t;$('om').innerHTML=m;$('ob').textContent=b;$('ob').onclick=f;$('ov').style.display='flex'}
+function win(){dead=true;const dm=mode=='daily',st=Math.max(1,lives),gain=10+LV*2+(dm?40:0);S.stars+=st;S.coins+=gain;S.cleared++;S.total=(S.total||0)+score;S.best=Math.max(S.best||0,score);
+ if(dm){const y=new Date(Date.now()-864e5).toISOString().slice(0,10);S.streak=S.last==y?S.streak+1:1;S.last=today()}else maxLV=Math.max(maxLV,LV+1);
+ save();saveS();ui();[523,659,784,1047].forEach((f,i)=>beep(f,.28,'triangle',.14,i*.12));
+ setTimeout(()=>over('Level Clear! 🎉','⭐'.repeat(st)+'☆'.repeat(3-st)+'<br>+'+gain+' 🪙<br>Score: '+score+' 🏆 (Best: '+S.best+')','Next',()=>{if(!dm)LV++;mode='lvl';setup(LV)}),300)}
+function useHint(){const f=G.arr.filter(a=>a.alive&&a.s<0&&!blocked(a));if(!f.length){tt('Koi saaf rasta nahi!');return}f[Math.floor(Math.random()*f.length)].hint=performance.now()+1800;hints--;ui()}
+function buyHint(){if(S.coins<30){tt('30 🪙 chahiye!');return}S.coins-=30;hints++;saveS();$('ov').style.display='none';useHint()}
+$('hint').onclick=()=>{if(dead)return;if(hints>0){useHint();return}over('Hints Khatam! 💡','Ad dekho aur <b>3 hints</b> lo, ya 30 🪙 se 1 hint lo.<br><button style="background:var(--card);color:var(--fg);border:0;border-radius:10px;padding:8px 16px;margin-top:10px;font-size:14px;cursor:pointer" onclick="buyHint()">🪙 30 — 1 Hint</button>','📺 Ad Dekho — 3 Hints',()=>showAd('hints'))};
+$('gridb').onclick=()=>showGrid=!showGrid;
+$('rst').onclick=()=>setup(LV);
+$('prev').onclick=()=>{mode='lvl';if(LV>1){LV--;setup(LV)}};
+$('next').onclick=()=>{mode='lvl';if(LV<maxLV){LV++;setup(LV)}};
+$('era').onclick=()=>{if(dead)return;if(eraser){eraser=false;$('era').style.outline='';return}if(S.coins<50){tt('Eraser ke liye 50 🪙 chahiye');return}eraser=true;$('era').style.outline='3px solid var(--ok)';tt('Kisi arrow pe tap karo → hat jayega')};
+$('daily').onclick=()=>{if(S.last==today()){tt('Aaj ka daily ho gaya ✅ Kal aana!');return}mode='daily';setup(LV)};
+$('prof').onclick=()=>over('👤 My Profile','Level reached: <b>'+maxLV+'</b><br>Total stars: <b>'+S.stars+'</b><br>Puzzles cleared: <b>'+S.cleared+'</b><br>Total score: <b>'+(S.total||0)+'</b><br>Best level score: <b>'+(S.best||0)+'</b><br>Ad continues: <b>'+(S.cont||0)+'</b><br>Daily streak: <b>'+S.streak+' days</b><br>Wallet: <b>'+S.coins+' 🪙</b><br><button style="background:var(--card);color:var(--fg)" onclick="S.snd^=1;saveS();this.textContent=S.snd?\'🔊 Sound ON\':\'🔇 Sound OFF\'">'+(S.snd?'🔊 Sound ON':'🔇 Sound OFF')+'</button>','Close',()=>{$('ov').style.display='none'});
+let adKind='',adTimer=null;
+function startDemoAd(){$('ov').style.display='none';$('adov').style.display='flex';$('adclaim').style.display='none';$('adclose').style.display='none';let n=5;$('adcount').textContent='Reward in '+n+'s';$('adbar').style.width='0%';clearInterval(adTimer);adTimer=setInterval(()=>{n--;if(n<=0){clearInterval(adTimer);$('adcount').textContent='Reward tayyar hai! 🎁';$('adbar').style.width='100%';$('adclaim').style.display='inline-block';$('adclose').style.display='inline-block'}else{$('adcount').textContent='Reward in '+n+'s';$('adbar').style.width=((5-n)/5*100)+'%'}},1000)}
+function showAd(kind){adKind=kind;if(window.Android&&Android.showRewardedAd){$('ov').style.display='none';$('adov').style.display='flex';$('adclaim').style.display='none';$('adclose').style.display='none';$('adcount').textContent='Ad load ho raha hai…';$('adbar').style.width='30%';try{Android.showRewardedAd()}catch(e){startDemoAd()}return}startDemoAd()}
+window.onRewardResult=function(ok,reason){if(ok){claimAd();return}clearInterval(adTimer);$('adov').style.display='none';tt('Ad nahi chala — dobara try karo');if(adKind=='continue')closeAd()};
+function claimAd(){clearInterval(adTimer);$('adov').style.display='none';if(adKind=='continue'){lives=3;dead=false;S.cont=(S.cont||0)+1;saveS();ui();tt('3 hearts mil gaye! ❤️❤️❤️')}else if(adKind=='hints'){hints+=3;ui();tt('3 hints mil gaye! 💡')}}
+function closeAd(){clearInterval(adTimer);$('adov').style.display='none';if(adKind=='continue'){over('Hearts Khatam! 💔','Ad dekho aur <b>wahi se</b> continue karo — <b>3 hearts</b> milenge!<br><button style="background:var(--card);color:var(--fg);border:0;border-radius:10px;padding:8px 16px;margin-top:10px;font-size:14px;cursor:pointer" onclick="setup(LV)">↻ Retry Level</button>','📺 Ad Dekho — Continue',()=>showAd('continue'))}}
+setup(LV);requestAnimationFrame(frame);
+</script></body></html>

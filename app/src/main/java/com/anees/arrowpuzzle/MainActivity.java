@@ -1,7 +1,17 @@
 package com.anees.arrowpuzzle;
 
 import android.app.Activity;
+import android.app.AlarmManager;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.ViewGroup;
 import android.webkit.JavascriptInterface;
@@ -11,6 +21,10 @@ import android.webkit.WebViewClient;
 import android.widget.LinearLayout;
 import android.widget.Toast;
 
+import androidx.core.app.ActivityCompat;
+import androidx.core.app.NotificationCompat;
+import androidx.core.content.ContextCompat;
+
 import com.google.android.gms.ads.AdError;
 import com.google.android.gms.ads.AdRequest;
 import com.google.android.gms.ads.FullScreenContentCallback;
@@ -19,11 +33,36 @@ import com.google.android.gms.ads.MobileAds;
 import com.google.android.gms.ads.rewarded.RewardedAd;
 import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback;
 
+import java.util.Calendar;
+
 public class MainActivity extends Activity {
 
     // AdMob Rewarded unit. TEST ID for now — replace with the real Arrow Puzzle
     // rewarded unit ID (ca-app-pub-4167860509730809/...) when the user sends it.
     private static final String REWARDED_ID = "ca-app-pub-3940256099942544/5224354917";
+
+    // ---------- Daily reminders (local notifications, no server) ----------
+    private static final String PREFS = "arrow_puzzle_prefs";
+    private static final String KEY_REMINDERS = "reminders_on";
+    private static final String CHANNEL_ID = "arrow_puzzle_reminders";
+    private static final int REMINDER_REQ = 1001;
+    private static final int NOTIF_ID = 2001;
+    private static final int REQ_NOTIFICATIONS = 3001;
+    // One different sentence every day (day-of-year picks the line).
+    private static final String[] REMINDER_LINES = {
+        "Aaj ka Daily Puzzle tayyar hai — khelo aur streak banao!",
+        "Arrows wait kar rahe hain — ek level aur clear karo!",
+        "Dimagh ki exercise ka waqt — Arrow Puzzle khelo!",
+        "Kal se behtar score banao — aaj ki baari hai!",
+        "3 hearts, 3 hints — kya aaj level clear hoga?",
+        "Thoda break lo, thoda puzzle khelo!",
+        "Naya level, naye arrows — challenge tayyar hai!",
+        "Apna best score todo — aaj hi khelo!",
+        "Arrow Puzzle miss ho raha hai — wapas aao!",
+        "Daily Puzzle khatam hone se pehle khelo!",
+        "Zehen tez karo — ek puzzle, ek jeet!",
+        "Aaj ka challenge: level clear karo, stars jeeto!"
+    };
 
     private WebView webView;
     private RewardedAd rewardedAd;
@@ -75,12 +114,20 @@ public class MainActivity extends Activity {
 
         MobileAds.initialize(this, status -> {});
         loadRewarded();
+
+        // Daily reminder at 10:00 AM local, ON by default (toggle in My Profile).
+        createNotificationChannel();
+        if (remindersEnabled()) scheduleDailyReminder(this);
+        requestNotificationPermission();
     }
 
     // ---------- JS bridge ----------
     private class Bridge {
         @JavascriptInterface
         public void showRewardedAd() { runOnUiThread(MainActivity.this::showRewardedAd); }
+
+        @JavascriptInterface
+        public void setReminders(boolean on) { runOnUiThread(() -> MainActivity.this.setReminders(on)); }
     }
 
     private void callJsReward(boolean ok, String reason) {
@@ -131,6 +178,104 @@ public class MainActivity extends Activity {
             }
         });
         rewardedAd.show(this, item -> rewardEarned = true);
+    }
+
+    // ---------- Daily reminders ----------
+    private boolean remindersEnabled() {
+        SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+        return p.getBoolean(KEY_REMINDERS, true);
+    }
+
+    private void setReminders(boolean on) {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_REMINDERS, on).apply();
+        if (on) {
+            scheduleDailyReminder(this);
+            requestNotificationPermission();
+        } else {
+            cancelDailyReminder(this);
+        }
+    }
+
+    private void createNotificationChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        NotificationChannel ch = new NotificationChannel(CHANNEL_ID,
+                "Arrow Puzzle reminders", NotificationManager.IMPORTANCE_DEFAULT);
+        ch.setDescription("Daily reminder to play Arrow Puzzle");
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) nm.createNotificationChannel(ch);
+    }
+
+    private void requestNotificationPermission() {
+        // Android 13+ needs a runtime permission to show notifications.
+        if (Build.VERSION.SDK_INT >= 33
+                && ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this,
+                    new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFICATIONS);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_NOTIFICATIONS && grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED && remindersEnabled()) {
+            scheduleDailyReminder(this);
+        }
+    }
+
+    private static PendingIntent reminderIntent(Context ctx) {
+        Intent i = new Intent(ctx, ReminderReceiver.class);
+        return PendingIntent.getBroadcast(ctx, REMINDER_REQ, i,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private static void scheduleDailyReminder(Context ctx) {
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        Calendar c = Calendar.getInstance();
+        c.set(Calendar.HOUR_OF_DAY, 10);
+        c.set(Calendar.MINUTE, 0);
+        c.set(Calendar.SECOND, 0);
+        if (c.getTimeInMillis() <= System.currentTimeMillis()) c.add(Calendar.DAY_OF_YEAR, 1);
+        am.setInexactRepeating(AlarmManager.RTC_WAKEUP, c.getTimeInMillis(),
+                AlarmManager.INTERVAL_DAY, reminderIntent(ctx));
+    }
+
+    private static void cancelDailyReminder(Context ctx) {
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        if (am != null) am.cancel(reminderIntent(ctx));
+    }
+
+    public static class ReminderReceiver extends BroadcastReceiver {
+        @Override public void onReceive(Context ctx, Intent intent) {
+            int day = Calendar.getInstance().get(Calendar.DAY_OF_YEAR);
+            String line = REMINDER_LINES[day % REMINDER_LINES.length];
+            Intent open = new Intent(ctx, MainActivity.class);
+            open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            PendingIntent pi = PendingIntent.getActivity(ctx, 0, open,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CHANNEL_ID)
+                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setContentTitle("Arrow Puzzle")
+                    .setContentText(line)
+                    .setStyle(new NotificationCompat.BigTextStyle().bigText(line))
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .setPriority(NotificationCompat.PRIORITY_DEFAULT);
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.notify(NOTIF_ID, b.build());
+        }
+    }
+
+    public static class BootReceiver extends BroadcastReceiver {
+        @Override public void onReceive(Context ctx, Intent intent) {
+            if (Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {
+                boolean on = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                        .getBoolean(KEY_REMINDERS, true);
+                if (on) scheduleDailyReminder(ctx);
+            }
+        }
     }
 
     // ---------- Lifecycle ----------

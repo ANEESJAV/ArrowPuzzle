@@ -30,6 +30,8 @@ import com.google.android.gms.ads.AdRequest;
 import com.google.android.gms.ads.FullScreenContentCallback;
 import com.google.android.gms.ads.LoadAdError;
 import com.google.android.gms.ads.MobileAds;
+import com.google.android.gms.ads.interstitial.InterstitialAd;
+import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback;
 import com.google.android.gms.ads.rewarded.RewardedAd;
 import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback;
 
@@ -40,10 +42,11 @@ public class MainActivity extends Activity {
     // AdMob Rewarded unit. TEST ID for now — replace with the real Arrow Puzzle
     // rewarded unit ID (ca-app-pub-4167860509730809/...) when the user sends it.
     private static final String REWARDED_ID = "ca-app-pub-3940256099942544/5224354917";
+    // AdMob Interstitial unit (shown after every 3rd level win). TEST ID for
+    // now — replace with the real Arrow Puzzle interstitial unit ID later.
+    private static final String INTERSTITIAL_ID = "ca-app-pub-3940256099942544/1033173712";
 
     // ---------- Daily reminders (local notifications, no server) ----------
-    private static final String PREFS = "arrow_puzzle_prefs";
-    private static final String KEY_REMINDERS = "reminders_on";
     private static final String CHANNEL_ID = "arrow_puzzle_reminders";
     private static final int REMINDER_REQ = 1001;
     private static final int NOTIF_ID = 2001;
@@ -66,6 +69,7 @@ public class MainActivity extends Activity {
 
     private WebView webView;
     private RewardedAd rewardedAd;
+    private InterstitialAd interstitialAd;
     private boolean pendingShowRewarded = false;
     private boolean rewardEarned = false;
     private long lastBackPress = 0;
@@ -114,10 +118,11 @@ public class MainActivity extends Activity {
 
         MobileAds.initialize(this, status -> {});
         loadRewarded();
+        loadInterstitial();
 
-        // Daily reminder at 10:00 AM local, ON by default (toggle in My Profile).
+        // Daily reminder at 10:00 AM local, always on.
         createNotificationChannel();
-        if (remindersEnabled()) scheduleDailyReminder(this);
+        scheduleDailyReminder(this);
         requestNotificationPermission();
     }
 
@@ -127,7 +132,7 @@ public class MainActivity extends Activity {
         public void showRewardedAd() { runOnUiThread(MainActivity.this::showRewardedAd); }
 
         @JavascriptInterface
-        public void setReminders(boolean on) { runOnUiThread(() -> MainActivity.this.setReminders(on)); }
+        public void showInterstitial() { runOnUiThread(MainActivity.this::showInterstitial); }
     }
 
     private void callJsReward(boolean ok, String reason) {
@@ -180,22 +185,43 @@ public class MainActivity extends Activity {
         rewardedAd.show(this, item -> rewardEarned = true);
     }
 
-    // ---------- Daily reminders ----------
-    private boolean remindersEnabled() {
-        SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
-        return p.getBoolean(KEY_REMINDERS, true);
+    // ---------- Interstitial (after every 3rd level win) ----------
+    private void loadInterstitial() {
+        InterstitialAd.load(this, INTERSTITIAL_ID, new AdRequest.Builder().build(),
+                new InterstitialAdLoadCallback() {
+                    @Override public void onAdLoaded(InterstitialAd ad) { interstitialAd = ad; }
+                    @Override public void onAdFailedToLoad(LoadAdError e) { interstitialAd = null; }
+                });
     }
 
-    private void setReminders(boolean on) {
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_REMINDERS, on).apply();
-        if (on) {
-            scheduleDailyReminder(this);
-            requestNotificationPermission();
-        } else {
-            cancelDailyReminder(this);
+    private void showInterstitial() {
+        if (interstitialAd == null) {
+            // No ad ready: tell the game to carry on — never stall the win screen.
+            loadInterstitial();
+            callJsInterstitial(false);
+            return;
         }
+        interstitialAd.setFullScreenContentCallback(new FullScreenContentCallback() {
+            @Override public void onAdDismissedFullScreenContent() {
+                interstitialAd = null;
+                loadInterstitial();
+                callJsInterstitial(true);
+            }
+            @Override public void onAdFailedToShowFullScreenContent(AdError e) {
+                interstitialAd = null;
+                loadInterstitial();
+                callJsInterstitial(false);
+            }
+        });
+        interstitialAd.show(this);
     }
 
+    private void callJsInterstitial(boolean shown) {
+        runOnUiThread(() -> webView.evaluateJavascript(
+                "window.onInterstitialDone && window.onInterstitialDone(" + shown + ")", null));
+    }
+
+    // ---------- Daily reminders ----------
     private void createNotificationChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
         NotificationChannel ch = new NotificationChannel(CHANNEL_ID,
@@ -219,7 +245,7 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_NOTIFICATIONS && grantResults.length > 0
-                && grantResults[0] == PackageManager.PERMISSION_GRANTED && remindersEnabled()) {
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
             scheduleDailyReminder(this);
         }
     }
@@ -240,11 +266,6 @@ public class MainActivity extends Activity {
         if (c.getTimeInMillis() <= System.currentTimeMillis()) c.add(Calendar.DAY_OF_YEAR, 1);
         am.setInexactRepeating(AlarmManager.RTC_WAKEUP, c.getTimeInMillis(),
                 AlarmManager.INTERVAL_DAY, reminderIntent(ctx));
-    }
-
-    private static void cancelDailyReminder(Context ctx) {
-        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
-        if (am != null) am.cancel(reminderIntent(ctx));
     }
 
     public static class ReminderReceiver extends BroadcastReceiver {
@@ -271,9 +292,7 @@ public class MainActivity extends Activity {
     public static class BootReceiver extends BroadcastReceiver {
         @Override public void onReceive(Context ctx, Intent intent) {
             if (Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {
-                boolean on = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                        .getBoolean(KEY_REMINDERS, true);
-                if (on) scheduleDailyReminder(ctx);
+                scheduleDailyReminder(ctx);
             }
         }
     }
